@@ -1,3 +1,10 @@
+import re
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+from sentence_transformers import SentenceTransformer, util
+
+
 # ===============================
 # MASSIVE SKILL DATABASE
 # ===============================
@@ -93,10 +100,6 @@ SKILLS_DB = {
     ]
 }
 
-from fastapi import FastAPI
-from pydantic import BaseModel
-from sentence_transformers import SentenceTransformer, util
-
 
 app = FastAPI(title="AI Resume Matcher API")
 
@@ -160,31 +163,52 @@ ROLE_KEYWORDS = {
 }
 
 
+def contains_term(text, term):
+    pattern = rf"(?<!\w){re.escape(term)}(?!\w)"
+    return re.search(pattern, text) is not None
+
+
 def detect_domain(text):
     text = text.lower()
 
-    # 🔹 Rule 1: Broad keywords (handles vague resumes)
-    if any(word in text for word in ["Natural Language Processing","ML","DL", "machine learning", "deep learning", "nlp"]):
-        return "Artificial Intelligence"
+    if any(
+        contains_term(text, keyword)
+        for keyword in [
+            "natural language processing",
+            "ml",
+            "dl",
+            "machine learning",
+            "deep learning",
+            "nlp",
+        ]
+    ):
+        return "AI"
 
-    if any(word in text for word in ["html", "css", "javascript", "react"]):
+    if any(
+        contains_term(text, keyword)
+        for keyword in ["html", "css", "javascript", "react"]
+    ):
         return "WEB_DEV"
 
-    if any(word in text for word in ["autocad", "catia", "solidworks"]):
+    if any(
+        contains_term(text, keyword)
+        for keyword in ["autocad", "catia", "solidworks"]
+    ):
         return "MECHANICAL"
 
-    if any(word in text for word in ["data analysis", "pandas", "numpy"]):
+    if any(
+        contains_term(text, keyword)
+        for keyword in ["data analysis", "pandas", "numpy"]
+    ):
         return "DATA_SCIENCE"
 
-    # 🔹 Rule 2: Role-based detection
-    if "engineer" in text or "developer" in text:
-        if "computer science" in text:
-            return "Computer Science"
+    for domain, roles in ROLE_KEYWORDS.items():
+        if any(contains_term(text, role) for role in roles):
+            return domain
 
-    # 🔹 Rule 3: Fallback (your old logic)
     scores = {}
     for domain, skills in DOMAIN_SKILLS.items():
-        scores[domain] = sum(skill in text for skill in skills)
+        scores[domain] = sum(contains_term(text, skill) for skill in skills)
 
     best_domain = max(scores, key=scores.get)
 
@@ -197,9 +221,9 @@ def extract_skills(text):
     text = text.lower()
     found_skills = set()
 
-    for domain, skills in SKILLS_DB.items():
+    for skills in SKILLS_DB.values():
         for skill in skills:
-            if skill in text:
+            if contains_term(text, skill):
                 found_skills.add(skill)
 
     return list(found_skills)
@@ -221,10 +245,8 @@ def get_label(score):
         return "GOOD"
     elif score >= 0.45:
         return "PARTIAL"
-    elif score >= 0.25:
-        return "BAD"
     else:
-        return "VERY BAD"
+        return "POOR"
 
 # ===============================
 # ROOT ROUTE
@@ -235,14 +257,9 @@ def home():
 
 
 @app.post("/match")
-def match(data: dict):
-    resume = data["resume"]
-    job = data["job"]
-
-    # ===============================
-    # MODEL SIMILARITY
-    # ===============================
-    from sentence_transformers import util
+def match(data: MatchRequest):
+    resume = data.resume
+    job = data.job
 
     emb1 = model.encode(resume, convert_to_tensor=True)
     emb2 = model.encode(job, convert_to_tensor=True)
@@ -252,20 +269,12 @@ def match(data: dict):
     resume_domain = detect_domain(resume)
     job_domain = detect_domain(job)
 
-  
     if resume_domain != job_domain:
-        score *= 1
         reason = f"Domain mismatch: {resume_domain} vs {job_domain}"
     else:
         reason = "Strong domain alignment"
 
-  
-    if score >= 0.65:
-        label = "GOOD"
-    elif score >= 0.45:
-        label = "PARTIAL"
-    else:
-        label = "POOR"
+    label = get_label(score)
 
     matched_skills, missing_skills = get_skill_match(resume, job)
 

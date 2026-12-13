@@ -130,13 +130,14 @@ Example response:
 4. The application detects broad domains and extracts known skills.
 5. Matched and missing skills are returned along with a final match label.
 
-## Model Loading Test
+## Tests
 
 ```powershell
-python backend/test.py
+python -m unittest backend.test
 ```
 
-This should confirm that the bundled model loads successfully.
+The tests verify the bundled model loads and cover domain detection, skill
+boundaries, and match labels.
 
 ## Limitations
 
@@ -151,4 +152,4 @@ Contributions are welcome. Fork the repository, create a branch, make your chang
 
 ## License
 
-Add a license file before publishing if you want to specify permissions for reuse and distribution.
+No license has been specified for this project.

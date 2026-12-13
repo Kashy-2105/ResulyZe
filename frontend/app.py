@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 import pdfplumber
 import docx
+from requests import RequestException
 
 # ===============================
 # CONFIG
@@ -131,88 +132,89 @@ if st.button("🔍 Analyze", use_container_width=True):
             st.error("Could not extract resume text")
         else:
             with st.spinner("Analyzing with BERT..."):
-                response = requests.post(API_URL, json={
-                    "resume": resume_text,
-                    "job": job_desc
-                })
+                try:
+                    response = requests.post(
+                        API_URL,
+                        json={"resume": resume_text, "job": job_desc},
+                        timeout=30,
+                    )
+                    response.raise_for_status()
+                except RequestException as exc:
+                    st.error(f"Could not reach the analysis service: {exc}")
+                    st.stop()
 
-            if response.status_code == 200:
+            try:
                 result = response.json()
+            except requests.exceptions.JSONDecodeError:
+                st.error("Analysis service returned an invalid response")
+                st.stop()
 
-                st.markdown("<div class='card'>", unsafe_allow_html=True)
+            st.markdown("<div class='card'>", unsafe_allow_html=True)
 
-                st.write("---")
+            st.write("---")
 
-                
-                score_value = result.get("score", 0)
-                score_percent = score_value * 100
+            score_value = result.get("score")
+            if not isinstance(score_value, (int, float)):
+                st.error("Analysis service returned an invalid score")
+                st.stop()
 
-                st.subheader("📊 Match Result")
+            score_percent = score_value * 100
 
-               
-                st.progress(score_value)
+            st.subheader("📊 Match Result")
 
-                st.markdown(f"### 🔢 {score_percent:.1f}% Match")
+            st.progress(max(0.0, min(1.0, score_value)))
 
-               
-                if score_percent > 75:
-                    insight = "Strong alignment with job requirements"
-                elif score_percent > 50:
-                    insight = "Moderate alignment, improvements possible"
-                else:
-                    insight = "Low alignment, significant gaps present"
+            st.markdown(f"### 🔢 {score_percent:.1f}% Match")
 
-                st.markdown(f"<div style='color:gray'>{insight}</div>", unsafe_allow_html=True)
-
-              
-                label = result.get("label", "UNKNOWN")
-
-                if label == "GOOD":
-                    st.success("✅ Strong Match")
-                elif label == "PARTIAL":
-                    st.warning("⚠️ Partial Match")
-                else:
-                    st.error("❌ Weak Match")
-
-               
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.info(f"📄 Resume Domain: {result.get('resume_domain')}")
-
-                with col2:
-                    st.info(f"📋 Job Domain: {result.get('job_domain')}")
-
-              
-                st.write("### 🧾 Score Breakdown")
-                st.write(f"• Semantic Similarity: {round(score_value, 2)}")
-                st.write(f"• Domain Match: {result.get('resume_domain')} vs {result.get('job_domain')}")
-                st.write(f"• Final Label: {label}")
-
-                
-                st.write("### 🧠 Skill Analysis")
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.success("✅ Matched Skills")
-                    for skill in result.get("matched_skills", []):
-                        st.write(f"- {skill}")
-
-                with col2:
-                    st.error("❌ Missing Skills")
-                    for skill in result.get("missing_skills", []):
-                        st.write(f"- {skill}")
-
-                
-                st.write("### 💡 Explanation")
-                st.info(result.get("reason"))
-
-                
-                with st.expander("📄 View Extracted Resume"):
-                    st.text_area("Resume Text", resume_text, height=250)
-
-                st.markdown("</div>", unsafe_allow_html=True)
-
+            if score_percent > 75:
+                insight = "Strong alignment with job requirements"
+            elif score_percent > 50:
+                insight = "Moderate alignment, improvements possible"
             else:
-                st.error("Backend error")
+                insight = "Low alignment, significant gaps present"
+
+            st.markdown(f"<div style='color:gray'>{insight}</div>", unsafe_allow_html=True)
+
+            label = result.get("label", "UNKNOWN")
+
+            if label == "GOOD":
+                st.success("✅ Strong Match")
+            elif label == "PARTIAL":
+                st.warning("⚠️ Partial Match")
+            else:
+                st.error("❌ Weak Match")
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.info(f"📄 Resume Domain: {result.get('resume_domain')}")
+
+            with col2:
+                st.info(f"📋 Job Domain: {result.get('job_domain')}")
+
+            st.write("### 🧾 Score Breakdown")
+            st.write(f"• Semantic Similarity: {round(score_value, 2)}")
+            st.write(f"• Domain Match: {result.get('resume_domain')} vs {result.get('job_domain')}")
+            st.write(f"• Final Label: {label}")
+
+            st.write("### 🧠 Skill Analysis")
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.success("✅ Matched Skills")
+                for skill in result.get("matched_skills", []):
+                    st.write(f"- {skill}")
+
+            with col2:
+                st.error("❌ Missing Skills")
+                for skill in result.get("missing_skills", []):
+                    st.write(f"- {skill}")
+
+            st.write("### 💡 Explanation")
+            st.info(result.get("reason"))
+
+            with st.expander("📄 View Extracted Resume"):
+                st.text_area("Resume Text", resume_text, height=250)
+
+            st.markdown("</div>", unsafe_allow_html=True)
